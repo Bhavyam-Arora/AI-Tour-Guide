@@ -46,9 +46,9 @@ async def post_message(req: MessageRequest) -> MessageResponse:
                 detail="trip_data is required for generating mode",
             )
 
-        raw = await run_generation_agent(req.trip_data, history)
+        raw = await run_generation_agent(req.trip_data)
         try:
-            plan_response = await validate_plan_response(raw, req.trip_data, history)
+            plan_response = await validate_plan_response(raw, req.trip_data)
         except ValueError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
 
@@ -62,18 +62,21 @@ async def post_message(req: MessageRequest) -> MessageResponse:
     # PLAN_READY — refinement, answers, day updates via <itinerary_update>#
     # ------------------------------------------------------------------ #
     if req.mode == AppMode.PLAN_READY:
-        if not req.trip_data or not req.plan_json:
+        if not req.plan:
             raise HTTPException(
                 status_code=400,
-                detail="trip_data and plan_json are required for plan_ready mode",
+                detail="plan is required for plan_ready mode",
             )
 
-        history.append({"role": "user", "content": req.message})
-        raw = await run_refinement_agent(
-            trip_data=req.trip_data,
-            plan_json=req.plan_json,
+        chat_message, updated_itinerary = await run_refinement_agent(
+            message=req.message,
             history=history,
+            plan=req.plan,
         )
-        return MessageResponse(mode=AppMode.PLAN_READY, message=raw)
+        return MessageResponse(
+            mode=AppMode.PLAN_READY,
+            message=chat_message,
+            updated_itinerary=updated_itinerary,
+        )
 
     raise HTTPException(status_code=400, detail=f"Unexpected mode: {req.mode}")

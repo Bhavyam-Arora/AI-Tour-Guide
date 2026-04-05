@@ -1,4 +1,4 @@
-from models.schemas import TripData
+from models.schemas import TripData, PlanResponse
 
 
 def build_collection_prompt() -> str:
@@ -33,97 +33,48 @@ Conversation rules:
 
 
 def build_generation_prompt(trip_data: TripData) -> str:
-    interests_str = ", ".join(trip_data.interests) if trip_data.interests else "none specified"
-    return f"""You are a travel planning AI. Produce a complete, search-grounded trip plan for the details below.
+    interests_str = ", ".join(trip_data.interests) if trip_data.interests else "none"
+    return f"""Travel planning AI. Output a JSON trip plan grounded in web search.
 
-Trip details:
-- Departure city: {trip_data.departure_city}
-- Destination: {trip_data.destination}
-- Travellers: {trip_data.num_travellers}
-- Days: {trip_data.num_days}
-- Budget: {trip_data.budget}
-- Vibe: {trip_data.vibe}
-- Interests: {interests_str}
+Trip: {trip_data.num_days} days, {trip_data.vibe}, {trip_data.budget} budget, {trip_data.num_travellers} traveller(s).
+From: {trip_data.departure_city} → {trip_data.destination}. Interests: {interests_str}.
 
-Step 1 — search the web. Run ALL five of these searches before writing anything:
-1. Visa and entry requirements for passport holders from {trip_data.departure_city} entering {trip_data.destination}
-2. Currency, ATMs, and payment tips for {trip_data.destination}
-3. Health advisories and vaccinations required for {trip_data.destination}
-4. Safety advisories and travel warnings for {trip_data.destination}
-5. Best time to visit and weather in {trip_data.destination}
+Step 1 — run ONE web search: "{trip_data.destination} visa entry currency health safety best time {trip_data.vibe} restaurants hotels {trip_data.budget} budget"
 
-Step 2 — output. After ALL searches are complete, output ONLY a single valid JSON object.
-No introduction. No explanation. No markdown fences. No text before or after the JSON.
-Start your response with {{ and end it with }}.
-
-Required JSON schema (follow exactly):
-{{
-  "pre_trip": {{
-    "visa": "string summarising visa rules, or null if not found",
-    "documents": ["passport", "other required documents"],
-    "currency": "string summarising currency tips, or null if not found",
-    "health": "string summarising health/vaccine requirements, or null if not found",
-    "best_time": "string summarising best time to visit, or null if not found"
-  }},
-  "itinerary": [
-    {{
-      "day": 1,
-      "title": "Short descriptive title for the day",
-      "places": ["Specific Place Name", "Another Specific Place"],
-      "food": "Name a specific restaurant or dish with context",
-      "stay": "Name a specific hotel or neighbourhood to stay in",
-      "notes": "One practical tip for the day"
-    }}
-  ],
-  "highlights": [
-    {{
-      "name": "Specific place name",
-      "lat": 0.000000,
-      "lng": 0.000000,
-      "description": "One sentence about why it is worth visiting"
-    }}
-  ]
-}}
-
-Hard rules:
-- itinerary must have exactly {trip_data.num_days} day objects, numbered 1 through {trip_data.num_days}.
-- highlights must contain 5 to 8 key locations with real, accurate coordinates.
-- Use null (JSON null, not the string "null") for any pre_trip field where search results gave no reliable data.
-- Never invent visa rules, vaccination requirements, or safety advisories — only output what search results confirm.
-- Name specific restaurants, hotels, and attractions — never write generic categories like "a local restaurant".
-- All recommendations must fit a {trip_data.budget} budget and a {trip_data.vibe} travel style.
-- The JSON must be parseable by Python's json.loads() — no trailing commas, no comments."""
-
-
-def build_refinement_prompt(trip_data: TripData, plan_json: str) -> str:
-    return f"""You are a travel planning assistant helping a user refine their existing trip plan.
-
-Trip context:
-- Destination: {trip_data.destination}
-- Travellers: {trip_data.num_travellers}
-- Days: {trip_data.num_days}
-- Budget: {trip_data.budget}
-- Vibe: {trip_data.vibe}
-
-Current plan (JSON):
-{plan_json}
-
-How to respond:
-
-For conversational questions (e.g. "what should I pack?", "is it safe?"):
-- Answer directly and helpfully in plain text.
-- You may call web_search if you need up-to-date information.
-
-For requests to change specific days (e.g. "make day 3 more relaxing", "add a food tour on day 5"):
-- Write a brief conversational acknowledgement (1–2 sentences).
-- Then output the modified day objects wrapped in exactly this format — valid JSON array, no extra text inside the tags:
-
-<itinerary_update>[
-  {{"day": N, "title": "...", "places": [...], "food": "...", "stay": "...", "notes": "..."}}
-]</itinerary_update>
+Step 2 — output ONLY valid JSON, no markdown, no text outside the JSON:
+{{"pre_trip":{{"visa":"string or null","documents":["passport"],"currency":"string or null","health":"string or null","best_time":"string or null"}},"itinerary":[{{"day":1,"title":"...","places":["Specific Place"],"food":"specific restaurant","stay":"specific hotel","notes":"one tip"}}],"highlights":[{{"name":"...","lat":0.0,"lng":0.0,"description":"one sentence"}}]}}
 
 Rules:
-- Only include days that actually changed in the <itinerary_update> array.
-- Keep the same field names and types as the original plan.
-- Always name specific places, restaurants, and hotels — never generic categories.
-- Keep the budget ({trip_data.budget}) and vibe ({trip_data.vibe}) consistent unless the user explicitly asks to change them."""
+- itinerary: exactly {trip_data.num_days} days, numbered 1–{trip_data.num_days}
+- highlights: 5–8 locations with accurate coordinates
+- null (not "null" string) for any pre_trip field without confirmed search data
+- Specific named places, restaurants, hotels only — no generic categories
+- Fit {trip_data.budget} budget and {trip_data.vibe} style
+- Valid json.loads() JSON — no trailing commas"""
+
+
+def build_refinement_prompt(plan: PlanResponse) -> str:
+    return f"""You are a travel assistant refining an existing trip plan.
+
+Current plan:
+{plan.model_dump_json()}
+
+RULES:
+1. When the user asks to modify the itinerary in ANY way — adding days, removing days, changing activities, updating hotels or food — you MUST return the COMPLETE updated itinerary array wrapped in <itinerary_update> tags. Not just the changed days. The entire itinerary array every time.
+
+2. Format EXACTLY like this — no deviation:
+   <itinerary_update>
+   [
+     {{"day": 1, "title": "...", "places": [...], "food": "...", "stay": "...", "notes": "..."}},
+     {{"day": 2, ...}},
+     ... all days including new ones ...
+   ]
+   </itinerary_update>
+
+   Then write your conversational response outside the tags.
+
+3. If the user asks a question or requests information without modifying the itinerary, respond conversationally only. No <itinerary_update> tags.
+
+4. When adding days: generate real specific content for each new day. Never use placeholder text. Name actual places, hotels, and food.
+
+5. Always write the <itinerary_update> block FIRST, then the conversational message after it."""

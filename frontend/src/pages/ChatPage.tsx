@@ -2,12 +2,11 @@ import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAppStore } from '../store'
 import { sendMessage } from '../services/api'
-import type { ChatMessage, DayItinerary } from '../services/types'
+import type { ChatMessage } from '../services/types'
 import ChatBubble from '../components/ChatBubble'
 import ChatInput from '../components/ChatInput'
 import LoadingState from '../components/LoadingState'
 
-const ITINERARY_UPDATE_REGEX = /<itinerary_update>([\s\S]*?)<\/itinerary_update>/
 
 const WELCOME_MESSAGE: ChatMessage = {
   role: 'assistant',
@@ -102,19 +101,14 @@ export default function ChatPage() {
           message: text,
           history: historyBeforeThis,
           mode: 'plan_ready',
-          trip_data: tripData,
-          plan_json: JSON.stringify(planResponse),
+          plan: planResponse,
         })
 
-        const match = ITINERARY_UPDATE_REGEX.exec(res.message)
-        if (match) {
-          try {
-            const updatedDays: DayItinerary[] = JSON.parse(match[1])
-            store.updateItineraryDays(updatedDays)
-          } catch { /* malformed tag — ignore */ }
+        if (res.updated_itinerary && res.updated_itinerary.length > 0) {
+          store.updateItineraryDays(res.updated_itinerary)
         }
 
-        store.addMessage({ role: 'assistant', content: res.message.replace(ITINERARY_UPDATE_REGEX, '').trim() })
+        store.addMessage({ role: 'assistant', content: res.message })
         store.setIsGenerating(false)
       }
     } catch (err) {

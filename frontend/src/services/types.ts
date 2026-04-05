@@ -51,8 +51,8 @@ export interface MessageRequest {
   message: string
   history: ChatMessage[]
   mode: AppMode
-  trip_data?: TripData  // required for generating + plan_ready
-  plan_json?: string    // required for plan_ready
+  trip_data?: TripData        // required for generating
+  plan?: PlanResponse | null  // required for plan_ready
 }
 
 export interface MessageResponse {
@@ -60,4 +60,5 @@ export interface MessageResponse {
   message: string
   plan: PlanResponse | null
   trip_data: TripData | null
+  updated_itinerary: DayItinerary[] | null  // populated on refinement day changes
 }

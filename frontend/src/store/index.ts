@@ -33,16 +33,12 @@ export const useAppStore = create<AppStore>((set) => ({
 
   setPlanResponse: (plan) => set({ planResponse: plan }),
 
-  // Merge updated days by day number — does not replace the whole array
+  // Replace the entire itinerary array — handles both day changes and day count changes
   updateItineraryDays: (days) =>
     set((state) => {
       if (!state.planResponse) return state
-      const updated = state.planResponse.itinerary.map((existing) => {
-        const replacement = days.find((d) => d.day === existing.day)
-        return replacement ?? existing
-      })
       return {
-        planResponse: { ...state.planResponse, itinerary: updated },
+        planResponse: { ...state.planResponse, itinerary: days },
       }
     }),
 

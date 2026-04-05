@@ -20,7 +20,6 @@ def _strip_fences(raw: str) -> str:
 async def validate_plan_response(
     raw: str,
     trip_data: TripData,
-    history: list,
     retries: int = 0,
 ) -> PlanResponse:
     """
@@ -53,5 +52,5 @@ async def validate_plan_response(
     # Avoid circular import — import only on the retry path
     from services.claude_service import run_generation_agent
 
-    retry_response = await run_generation_agent(trip_data, history, strict_mode=True)
-    return await validate_plan_response(retry_response, trip_data, history, retries + 1)
+    retry_response = await run_generation_agent(trip_data, strict_mode=True)
+    return await validate_plan_response(retry_response, trip_data, retries + 1)

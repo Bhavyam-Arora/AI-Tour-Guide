@@ -29,8 +29,8 @@ class MessageRequest(BaseModel):
     message: str
     history: list[ChatMessage]
     mode: AppMode
-    trip_data: TripData | None = None   # required when mode == generating or plan_ready
-    plan_json: str | None = None        # required when mode == plan_ready
+    trip_data: TripData | None = None       # required when mode == generating
+    plan: PlanResponse | None = None        # required when mode == plan_ready
 
 
 class PreTrip(BaseModel):
@@ -67,4 +67,5 @@ class MessageResponse(BaseModel):
     mode: AppMode
     message: str
     plan: PlanResponse | None = None
-    trip_data: TripData | None = None   # populated when transitioning COLLECTING → GENERATING
+    trip_data: TripData | None = None           # populated when transitioning COLLECTING → GENERATING
+    updated_itinerary: list[DayItinerary] | None = None  # populated on refinement day changes

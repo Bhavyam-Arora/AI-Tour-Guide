@@ -1,8 +1,11 @@
+import asyncio
+import json
 import os
+import re
 import anthropic
 from dotenv import load_dotenv
 
-from models.schemas import TripData
+from models.schemas import TripData, PlanResponse
 from core.prompt_builder import (
     build_collection_prompt,
     build_generation_prompt,
@@ -14,6 +17,19 @@ load_dotenv()
 
 client = anthropic.AsyncAnthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 MODEL = "claude-sonnet-4-20250514"
+
+
+def _trim_history(history: list[dict], max_messages: int = 10) -> list[dict]:
+    """
+    Keep only the last N messages to limit input tokens.
+    Always preserves an even count (user/assistant pairs) so the
+    messages array never starts with an assistant turn.
+    """
+    trimmed = history[-max_messages:]
+    # Ensure the list starts with a user turn
+    if trimmed and trimmed[0].get("role") != "user":
+        trimmed = trimmed[1:]
+    return trimmed
 
 
 def _extract_text(content: list) -> str:
@@ -46,7 +62,6 @@ async def run_collection_agent(history: list[dict]) -> str:
 
 async def run_generation_agent(
     trip_data: TripData,
-    history: list[dict],  # not used to seed messages — forwarded on retry calls
     strict_mode: bool = False,
 ) -> str:
     """
@@ -79,13 +94,18 @@ async def run_generation_agent(
     ]
 
     while True:
-        response = await client.messages.create(
-            model=MODEL,
-            max_tokens=8000,
-            system=system,
-            tools=[WEB_SEARCH_TOOL],
-            messages=messages,
-        )
+        try:
+            response = await client.messages.create(
+                model=MODEL,
+                max_tokens=4000,
+                system=system,
+                tools=[WEB_SEARCH_TOOL],
+                messages=messages,
+            )
+        except anthropic.RateLimitError:
+            print("[generation_agent] Rate limit hit — waiting 65s before retry")
+            await asyncio.sleep(65)
+            continue
 
         # Exit as soon as Claude is done using tools.
         # Handles: end_turn, max_tokens, stop_sequence — anything that isn't tool_use.
@@ -110,30 +130,56 @@ async def run_generation_agent(
         messages.append({"role": "user", "content": tool_results})
 
 
+def _parse_refinement_response(raw: str) -> tuple[str, list[dict] | None]:
+    """
+    Extract <itinerary_update> tag from Claude's response.
+    Returns (chat_message, updated_itinerary_or_None).
+    The tag is stripped from the chat message shown to the user.
+    """
+    match = re.search(r'<itinerary_update>(.*?)</itinerary_update>', raw, re.DOTALL)
+    if not match:
+        return raw, None
+
+    chat_message = raw.replace(match.group(0), '').strip()
+    try:
+        updated_itinerary = json.loads(match.group(1).strip())
+        return chat_message, updated_itinerary
+    except json.JSONDecodeError:
+        # Tag present but JSON malformed — return full raw text, no update
+        return raw, None
+
+
 async def run_refinement_agent(
-    trip_data: TripData,
-    plan_json: str,
+    message: str,
     history: list[dict],
-) -> str:
+    plan: PlanResponse,
+) -> tuple[str, list[dict] | None]:
     """
     Refinement call — receives the full plan in context via system prompt.
     May call web_search for updated info.
-    Wraps any day modifications in <itinerary_update> tags.
+    Returns (chat_message, updated_itinerary_or_None).
+    updated_itinerary is the FULL itinerary array when Claude changes any days.
     """
-    system = build_refinement_prompt(trip_data, plan_json)
-    messages = list(history)
+    system = build_refinement_prompt(plan)
+    messages = _trim_history(history) + [{"role": "user", "content": message}]
 
     while True:
-        response = await client.messages.create(
-            model=MODEL,
-            max_tokens=4000,
-            system=system,
-            tools=[WEB_SEARCH_TOOL],
-            messages=messages,
-        )
+        try:
+            response = await client.messages.create(
+                model=MODEL,
+                max_tokens=4000,
+                system=system,
+                tools=[WEB_SEARCH_TOOL],
+                messages=messages,
+            )
+        except anthropic.RateLimitError:
+            print("[refinement_agent] Rate limit hit — waiting 65s before retry")
+            await asyncio.sleep(65)
+            continue
 
         if response.stop_reason != "tool_use":
-            return _extract_text(response.content)
+            raw = _extract_text(response.content)
+            return _parse_refinement_response(raw)
 
         messages.append({"role": "assistant", "content": response.content})
 
