@@ -1,0 +1,28 @@
+# Python
+backend/venv/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# Environment variables — catch all patterns
+.env
+.env.*
+*.env
+!.env.example
+
+# Secrets / credentials
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs
+*.log
+
+# OS
+.DS_Store
